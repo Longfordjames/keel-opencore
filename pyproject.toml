@@ -1,0 +1,70 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "keel-core"
+version = "0.1.0"
+description = "Keel — a security-kernel microkernel for agent orchestration. Every agent action is capability-gated, hash-chain audited, and killable. (Apache-2.0 open core; keel.pro is the closed seam and is NOT shipped here.)"
+readme = "README.md"
+requires-python = ">=3.10"
+# keel-core is dependency-free by design: the trusted kernel must be auditable.
+dependencies = []
+license = { text = "Apache-2.0" }
+keywords = ["agent", "orchestration", "ai-control", "capability", "audit", "kill-switch"]
+authors = [{ name = "Keel contributors" }]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Libraries :: Application Frameworks",
+  "Topic :: Security",
+  "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+# `policy` enables the optional YAML policy DSL (keel.policy_dsl). keel-core core stays
+# pure-stdlib (dependencies = [] above); pyyaml is imported lazily only when a YAML policy is
+# loaded, so this is a genuine opt-in extra — `pip install 'keel-core[policy]'`. The
+# _require_yaml() error message names it (tests/test_policy_dsl.py pins that this extra is real).
+policy = [
+  "pyyaml>=6.0",
+]
+dev = [
+  "pytest>=7.0",
+  "pytest-cov>=4.0",
+  "hypothesis>=6.0",
+  # dev must be able to run the YAML-policy tests (tests/test_policy_dsl.py has no skip-guard
+  # and calls load_policy/to_yaml directly), so pull in the policy extra.
+  "pyyaml>=6.0",
+]
+
+[project.scripts]
+keel = "keel.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["keel*"]
+# keel.pro is the closed-source seam (multi-provider workers, LLM planners, real
+# kill-switch enforcers). It is intentionally absent from this extracted core, and
+# excluded here too so a build of keel-core ships core only.
+exclude = ["pro", "pro.*", "keel.pro", "keel.pro.*", "tests", "tests.*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.coverage.run]
+source = ["keel"]
+branch = false
+
+[tool.coverage.report]
+precision = 2
+show_missing = true
