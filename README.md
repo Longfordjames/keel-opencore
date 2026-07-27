@@ -272,7 +272,7 @@ wrapper, not a prompt layer — for **local AI computers**: machines that don’
 just chat, but *act* on-device.
 
 Where this repo shows **days**, Pro is aimed at **months — and up to a year** —
-of **agent-swarm self-recursive iteration**: an **autoloop** shaped as an
+of **agent-swarm self-recursive iteration** with a memory sub-system for up to 3 years: an **autoloop** shaped as an
 **antifragile** dynamical system. Bounds, feedback, quarantine, and promotion
 wired so the swarm keeps pressing under stress instead of quietly rotting.
 
