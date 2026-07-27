@@ -276,7 +276,7 @@ of **agent-swarm self-recursive iteration** with a memory sub-system for up to 3
 **antifragile** dynamical system. Bounds, feedback, quarantine, and promotion
 wired so the swarm keeps pressing under stress instead of quietly rotting.
 
-The target is not another chat demo. It is **hard scientific problems** —
+The target is not another chat demo. It is **targetting scientific problems** —
 search spaces where a single agent, a single night, or a single machine is not
 enough. The loop treats accelerators as first-class fuel: **GPU**, **QPU**, and
 the rest of the heterogeneous fabric, under the same permission / audit / kill
