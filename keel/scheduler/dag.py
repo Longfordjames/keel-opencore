@@ -7,6 +7,7 @@ disjointness within a wave so parallel workers don't write the same paths.
 
 from __future__ import annotations
 
+from keel.kernel.policy import _normalize_resource
 from keel.workers.base import TaskSpec
 
 
@@ -83,8 +84,12 @@ class DAG:
 
 
 def _prefix_overlap(a: str, b: str) -> bool:
-    a0 = a.split("*", 1)[0].rstrip("/")
-    b0 = b.split("*", 1)[0].rstrip("/")
+    # Same canonicalization GateChain / _scope_within use. Without it, equivalent
+    # spellings (`src/data` vs `src/./data` vs `src/foo/../data`) look disjoint and
+    # the scheduler's sequential fallback never fires — two workers then write the
+    # same paths concurrently, which this module's docstring forbids.
+    a0 = _normalize_resource(a).split("*", 1)[0].rstrip("/")
+    b0 = _normalize_resource(b).split("*", 1)[0].rstrip("/")
     if a0 == b0:
         return True
     return a0.startswith(b0 + "/") or b0.startswith(a0 + "/")

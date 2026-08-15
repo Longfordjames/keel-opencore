@@ -90,6 +90,24 @@ def test_scope_conflict_detection():
     assert ("a", "b") in conflicts
 
 
+@pytest.mark.parametrize("scope_a,scope_b", [
+    ("src/data", "src/./data"),
+    ("src/data", "src/foo/../data"),
+    ("src/data", "src//data"),
+    ("src/data/**", "src/./data/**"),
+])
+def test_equivalent_path_scopes_are_conflicts(scope_a, scope_b):
+    """Conflict detection must use the same path canonicalization as policy/_scope_within.
+
+    Raw string prefix overlap treats `src/data` and `src/./data` as disjoint, so a
+    parallel wave would let two workers write the same path — the invariant
+    `DAG.scope_conflicts` / `run_dag` claim to enforce.
+    """
+    tasks = [TaskSpec("a", "", "", scope=scope_a),
+             TaskSpec("b", "", "", scope=scope_b)]
+    assert ("a", "b") in DAG.scope_conflicts(tasks)
+
+
 class _MalformedWorker(WorkerAdapter):
     """A pluggable worker that violates the `run() -> WorkerResult` contract."""
 
@@ -272,6 +290,26 @@ def test_conflicting_scope_wave_runs_sequentially_never_concurrent():
     tasks = [
         TaskSpec("a", "", "", scope="src/**"),
         TaskSpec("b", "", "", scope="src/sub/**"),
+    ]
+    results = sched.run_dag(DAG(tasks), episode_id="ep")
+    assert results["a"].ok is True
+    assert results["b"].ok is True
+    assert probe.max_active == 1
+    conflict_recs = [r for r in kernel.audit.records() if r.action == "wave_scope_conflict"]
+    assert len(conflict_recs) == 1
+    pairs = {tuple(sorted(p)) for p in conflict_recs[0].payload["conflicts"]}
+    assert ("a", "b") in pairs
+    assert kernel.verify()
+
+
+def test_equivalent_path_scope_wave_runs_sequentially_never_concurrent():
+    """`src/data` and `src/./data` are the same path; the wave must not go parallel."""
+    kernel = Kernel()
+    probe = _ConcurrencyProbeWorker()
+    sched = Scheduler(kernel, probe, max_workers=3)
+    tasks = [
+        TaskSpec("a", "", "", scope="src/data"),
+        TaskSpec("b", "", "", scope="src/./data"),
     ]
     results = sched.run_dag(DAG(tasks), episode_id="ep")
     assert results["a"].ok is True
