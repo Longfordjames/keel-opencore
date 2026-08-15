@@ -37,9 +37,15 @@ def _normalize_resource(resource: str) -> str:
     Without this, `workspace/../../../etc/shadow` matches an allowlist of `workspace/**` (it starts
     with `workspace/`) while actually resolving to `/etc/shadow` — a path-traversal bypass of the
     capability boundary itself. We: (1) unify separators (`\\` -> `/`), (2) fully percent-decode (so
-    `%2e%2e` / double-encoded `%252e` cannot smuggle `..`), (3) NFKC-fold, then (4) resolve `.`/`..` and
-    collapse redundant `//` by SEGMENT — preserving a `scheme://` so URLs/commands are not mangled. A
-    path that escapes above its root keeps a leading `..` component, which :func:`_is_traversal` rejects.
+    `%2e%2e` / double-encoded `%252e` cannot smuggle `..`), (3) NFKC-fold, (4) strip leading/trailing
+    whitespace (so ``" secrets/x"`` / ``"%20secrets/x"`` / ``" ../etc/shadow"`` canonicalize the same
+    way a typical tool-side ``.strip()`` would — otherwise a denylist-only policy fail-opens: the
+    padded string is collected as a resource but matches no pattern, and ``" .."`` is not a ``..``
+    segment so ``_is_traversal`` misses), then (5) resolve `.`/`..` and collapse redundant `//` by
+    SEGMENT — preserving a `scheme://` so URLs/commands are not mangled. Each segment is itself
+    stripped so ``foo/ ../etc`` still sees the ``..``. A path that escapes above its root keeps a
+    leading `..` component, which :func:`_is_traversal` rejects. Interior spaces in a filename
+    (``workspace/my file.txt``) are preserved.
 
     Percent-decoding runs to a TRUE FIXED POINT (until the string stops changing), bounded by a high
     sanity limit. A previous low cap (16, formerly 3) let an N×-encoded `..` deeper than the cap survive as
@@ -65,6 +71,7 @@ def _normalize_resource(resource: str) -> str:
     # NFKC-fold so a fullwidth / compatibility form ('ｓｅｃｒｅｔｓ', the U+3000 ideographic space) cannot
     # dodge a rule on a filesystem/object-store that normalizes unicode (no-op for plain ASCII/NFC text).
     s = unicodedata.normalize("NFKC", s)
+    s = s.strip()
     # Resolve '.'/'..' and collapse redundant '//' by SEGMENT, NOT via posixpath.normpath — normpath
     # mangles an embedded URL's 'scheme://', and the earlier "command-string -> return verbatim" escape
     # hatch re-opened the './' and '//' bypass for any path with a space/tab/newline (a filename with a
@@ -79,6 +86,9 @@ def _normalize_resource(resource: str) -> str:
             elif out and out[-1].endswith(":"):
                 out.append("")                          # 'scheme://' authority separator — preserve
             continue                                    # else: redundant interior '//', drop
+        p = p.strip()
+        if p == "":
+            continue
         if p == ".":
             continue
         if p == "..":
@@ -166,6 +176,17 @@ def _resource_matches(resource: str, pattern: str, *, fold: bool = False) -> boo
             return False
     if fnmatch.fnmatchcase(resource, pattern):
         return True
+    # Denylist only (fold=True): matching MORE is the safe direction. A path-shaped TOKEN inside a
+    # larger string (``please fetch secrets/master.key``) is the Composer "most severe" class —
+    # hierarchy/fnmatch on the WHOLE string miss ``secrets/**``, so a denylist-only policy used to
+    # fail open. Recurse on whitespace-split tokens; tokens have no spaces so this cannot loop.
+    # Allowlist (fold=False) does NOT token-match: that would grant a sentence because it mentions
+    # an in-scope path.
+    if fold and any(c.isspace() for c in resource):
+        for raw in resource.split():
+            tok = raw.strip("\"'.,;:()[]{}<>")
+            if tok and tok != resource and _resource_matches(tok, pattern, fold=True):
+                return True
     return False
 
 

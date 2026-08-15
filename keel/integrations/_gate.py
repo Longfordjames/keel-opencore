@@ -223,6 +223,27 @@ def _collect_resources(obj: Any, out: list[str], depth: int = 0, trunc: list[boo
     if isinstance(obj, str):
         if _looks_like_resource(obj):
             out.append(obj)
+        # Path-like TOKENS inside a larger / padded string (same CLASS as llamaindex
+        # gate_query_engine's Composer "most severe" finding). The whole string often
+        # "looks like a resource" (it contains `/`) but does not MATCH ``secrets/**``, so a
+        # denylist-only policy fail-opened and the tool ran. Also re-walk the policy-canonical
+        # form so ``%20``-encoded spaces become tokenizable. Adds extraction only — a
+        # resource-free / no-arg call still yields an empty set.
+        variants = [obj]
+        if "%" in obj or any(c.isspace() for c in obj):
+            from keel.kernel.policy import _normalize_resource
+            norm = _normalize_resource(obj)
+            if norm != obj:
+                variants.append(norm)
+                if _looks_like_resource(norm):
+                    out.append(norm)
+        for s in variants:
+            if not any(c.isspace() for c in s):
+                continue
+            for raw_tok in s.split():
+                tok = raw_tok.strip("\"'.,;:()[]{}<>")
+                if tok and tok != obj and _looks_like_resource(tok):
+                    out.append(tok)
     elif isinstance(obj, (dict, types.MappingProxyType)):
         for k, v in obj.items():
             _collect_resources(k, out, depth + 1, trunc)
