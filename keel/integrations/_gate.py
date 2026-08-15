@@ -194,6 +194,46 @@ def _looks_like_resource(s: str) -> bool:
     return _looks_like_path(s) or _bare_token(s) is not None
 
 
+def _filename_like_sensitive_needles() -> set[str]:
+    """SENSITIVE_RESOURCES entries that look like names/paths, not English words (password/secret)."""
+    from keel.policy_packs import SENSITIVE_RESOURCES
+    return {n.lower() for n in SENSITIVE_RESOURCES if any(c in n for c in "./_-")}
+
+
+def _looks_like_query_resource(s: str) -> bool:
+    """A retrieval-query token worth gating: path-shaped, or an exact filename-like secret needle.
+
+    NL queries must not dump every English word into ``resources`` (that both over-denies
+    ``owasp_llm_pack`` on "reset my password?" and over-taints IFC ``confidential_read``).
+    """
+    if _looks_like_path(s):
+        return True
+    tok = _bare_token(s)
+    return tok is not None and tok.lower() in _filename_like_sensitive_needles()
+
+
+def _denylist_blocks(kernel: "Kernel", target: str) -> tuple[str, str] | None:
+    """If any ConstraintGate denylist/traversal hits *target*, return (reason, gate_name).
+
+    Used for extra bare tokens sitting next to an already-gated path under a MIXED
+    allowlist+denylist: full ``kernel.check`` would also apply the allowlist and false-deny
+    ``hello``, but skipping the extra token entirely would launder ``id_rsa``.
+    """
+    from keel.kernel.policy import _is_traversal, _resource_matches as _pattern_matches
+
+    gates = getattr(getattr(kernel, "policy", None), "gates", []) or []
+    for g in gates:
+        denylist = getattr(g, "denylist", None)
+        if denylist is None:
+            continue
+        gate_name = getattr(g, "name", None) or type(g).__name__
+        if _is_traversal(target):
+            return (f"resource '{target}' escapes scope (path traversal)", gate_name)
+        if any(_pattern_matches(target, p, fold=True) for p in denylist):
+            return (f"resource '{target}' is denylisted", gate_name)
+    return None
+
+
 _MAX_DEPTH = 6
 _MAX_RESOURCES = 256
 
@@ -413,6 +453,16 @@ def authorize_call(
             kernel.record(episode_id, ACTOR_INTEGRATION, "call_blocked",
                           {"name": name, "resource": target, "reason": decision.reason, "gate": decision.gate})
             return None
+    # Mixed allowlist+denylist with a path AND extra bare tokens: full check on the extras would
+    # allowlist-deny content like ``hello``; skipping them would launder ``id_rsa``. Denylist-only.
+    if has_allowlist and path_res and not resource_free:
+        for target in bare_res:
+            blocked = _denylist_blocks(kernel, target)
+            if blocked is not None:
+                reason, gate_name = blocked
+                kernel.record(episode_id, ACTOR_INTEGRATION, "call_blocked",
+                              {"name": name, "resource": target, "reason": reason, "gate": gate_name})
+                return None
     # Mint + spend a kill/quota token bound to (action, args_digest). gate_policy=False: the resources were
     # just gated above; the tool NAME (scope) is a capability, not a resource, so it must not be re-checked
     # against the resource allowlist.
@@ -454,7 +504,8 @@ def authorize_call(
                   {"name": name, "scope": sc, "resources": (resources or [])[:8]})
     if tracker is not None:
         from keel.policy_packs import SENSITIVE_RESOURCES, _resource_matches
-        for target in res:
+        taint_from = [t for t in res if _looks_like_query_resource(t)] if resource_free else res
+        for target in taint_from:
             if _resource_matches(target, SENSITIVE_RESOURCES):
                 tracker.taint(episode_id, f"confidential_read:{target}")
     return token

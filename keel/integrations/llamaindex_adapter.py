@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable
 
-from keel.integrations._gate import KeelDenied, _looks_like_resource, authorize_call, call_target, scan_tool_for_injection
+from keel.integrations._gate import KeelDenied, _looks_like_query_resource, authorize_call, call_target, scan_tool_for_injection
 
 if TYPE_CHECKING:
     from keel.kernel.kernel import Kernel
@@ -92,9 +92,11 @@ def gate_query_engine(
 
     The query string is GATED for denylisted resource references (Composer audit "most severe": the
     primary retrieval-selecting argument was ungated, so `query("... secrets/master.key ...")` defeated the
-    denylist in one call). The query is tokenised and any path/URL-shaped token is checked against the
-    policy; a benign natural-language query is not itself an allowlisted resource (`resource_free=True`), so
-    only an explicit denylisted reference is refused.
+    denylist in one call). The query is tokenised; path/URL-shaped tokens and filename-like secret needles
+    (``id_rsa``, ``api_key``) are checked against the policy. English words that happen to be LLM02
+    needles (``password``, ``secret``) are not treated as resources, so a benign natural-language query
+    is not itself an allowlisted resource (`resource_free=True`) and only an explicit denylisted
+    reference is refused.
 
     Pass `taint` (a :class:`~keel.control.ifc.TaintTracker`) to mark retrieved content as untrusted by
     provenance: a successful query taints the episode, so a later private-read + egress completes the
@@ -105,7 +107,7 @@ def gate_query_engine(
         resources, digest, indeterminate = call_target(name, (query_str, *args), kwargs)
         if isinstance(query_str, str):
             toks = [t.strip("\"'.,;:()[]{}<>") for t in query_str.split()]
-            resources = list(dict.fromkeys(resources + [t for t in toks if t and _looks_like_resource(t)]))
+            resources = list(dict.fromkeys(resources + [t for t in toks if t and _looks_like_query_resource(t)]))
         token = authorize_call(kernel, name, episode_id=episode_id, scope=name, resources=resources,
                                indeterminate=indeterminate, resource_free=True, args_digest=digest,
                                tracker=taint)

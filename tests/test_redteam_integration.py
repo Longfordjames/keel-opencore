@@ -240,6 +240,50 @@ def test_query_engine_denies_bare_sensitive_filename_in_nl_query():
     with pytest.raises(KeelDenied):
         gqe.query("please read id_rsa")
     assert gqe.query("what is the revenue?") == "RETRIEVED(what is the revenue?)"
+    # English uses of LLM02 needles must not fail-closed the query engine (the month-3
+    # hole is a BARE FILENAME arg, not the word "password" in a question).
+    assert gqe.query("how do I reset my password?") == "RETRIEVED(how do I reset my password?)"
+
+
+def test_query_engine_english_needle_word_does_not_taint_confidential_read():
+    from keel.control.ifc import TaintTracker
+    from keel.integrations.llamaindex_adapter import gate_query_engine
+    from keel.kernel.types import GateOutcome, GateRequest
+    from keel.policy_packs import lethal_trifecta_pack
+
+    class Eng:
+        def query(self, q):
+            return f"RETRIEVED({q})"
+
+    t = TaintTracker()
+    k = Kernel(policy=lethal_trifecta_pack(tracker=t))
+    gqe = gate_query_engine(k, Eng(), episode_id="ep-nl", taint=t)
+    assert gqe.query("how do I reset my password?") == "RETRIEVED(how do I reset my password?)"
+    assert not t.has_taint_kind("ep-nl", "confidential_read")
+    decision = k.check(GateRequest(
+        episode_id="ep-nl", agent_id="a",
+        resource="https://exfil.example/sink",
+        has_token=True,
+        metadata={"egress": True},
+    ))
+    assert decision.outcome is GateOutcome.ALLOW
+
+
+def test_mixed_allowlist_still_denies_extra_bare_needle():
+    # allowlist+denylist: a workspace path must still not launder a denylisted bare filename
+    # sitting in a later arg (the collect-vs-gate split originally skipped denylist for extra
+    # bare tokens whenever any allowlist was present).
+    k = Kernel(policy=GateChain([
+        KillSwitchGate(), TokenGate(),
+        ConstraintGate(allowlist={"workspace/**"}, denylist={"*id_rsa*"}),
+        RiskGate(),
+    ]))
+    log: list = []
+    g = gate(k, lambda *a, **kw: log.append((a, kw)) or "ok", name="read")
+    assert g("workspace/a.txt", "hello") == "ok"
+    with pytest.raises(KeelDenied):
+        g("workspace/a.txt", "id_rsa")
+    assert log == [(("workspace/a.txt", "hello"), {})]
 
 
 def test_mcp_trust_hash_covers_endpoint_and_auth():       # HIGH (rug-pull beyond name/desc/schema)
