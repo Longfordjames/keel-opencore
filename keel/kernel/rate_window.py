@@ -61,7 +61,7 @@ class RateWindowGate(Gate):
         # review): GateOutcome is a (str, Enum), and the type hint above is NOT enforced at runtime, so a
         # caller could pass the plain string "deny"/"escalate" instead of the enum member. Storing it
         # unconverted would make every downstream `outcome is GateOutcome.X` identity check (e.g.
-        # Kernel.authorize()'s `gate.outcome is GateOutcome.DENY` token-issuance refusal,
+        # Kernel.authorize()'s policy_escalate vs policy reason, GateDecision.allowed / ALLOW-only mint,
         # ConfidentialReadObserver/MonitorChain's `decision.outcome is GateOutcome.ESCALATE`) silently
         # fail even though the value is equal -- a fail-OPEN authorization bypass, not just an order-hazard
         # gap. Coercing here (GateOutcome(...) raises ValueError on an invalid value, fail-closed) makes

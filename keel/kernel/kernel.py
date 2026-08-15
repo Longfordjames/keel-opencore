@@ -533,8 +533,10 @@ class Kernel:
         # POLICY GATE (TCB red-team #8): the requested scope MUST pass the installed policy's
         # ConstraintGate (allowlist/denylist) before a token is minted — otherwise a least-privilege
         # policy is dead in the dispatch path (authorize was "policy-gated" in name only, and a task could
-        # acquire a token for a scope the policy denies). has_token=True because we are about to grant it;
-        # a DENY refuses issuance, while ESCALATE is left to the downstream escalation gate.
+        # acquire a token for a scope the policy denies). has_token=True because we are about to grant it.
+        # Mint requires ALLOW (GateDecision.allowed). ESCALATE is not a grant — the same rule
+        # check() and InterruptHandler already enforce — and is audited as policy_escalate so the
+        # trail is not collapsed into a hard DENY.
         # risk is passed as 0.0 here ON PURPOSE: token-issuance risk is already enforced by the
         # max_risk_for_token check above (with its own inclusive boundary), so we must NOT re-apply the
         # policy RiskGate's different threshold here — this gate exists to enforce the CONSTRAINT
@@ -545,10 +547,14 @@ class Kernel:
                         has_token=True, requires_token=True, scope=ctx.scope),
             killed=self.kill.is_frozen, quota_zeroed=self.kill.quota_zeroed,
         ) if gate_policy else None
-        if gate is not None and gate.outcome is GateOutcome.DENY:
+        if gate is not None and not gate.allowed:
+            policy_reason = (
+                "policy_escalate" if gate.outcome is GateOutcome.ESCALATE else "policy"
+            )
             self.record(ctx.episode_id, ACTOR_KERNEL, "token_denied",
-                        {"reason": "policy", "resource": ctx.scope, "gate": gate.gate})
-            return None, (f"policy:{gate.gate}" if gate.gate else "policy")
+                        {"reason": policy_reason, "resource": ctx.scope, "gate": gate.gate,
+                         "outcome": gate.outcome.value})
+            return None, (f"{policy_reason}:{gate.gate}" if gate.gate else policy_reason)
         # The token's scope MEANS a resource pattern when policy-gated, or a tool-capability NAME when the
         # caller gated the resources separately (gate_policy=False). Bind that meaning into the token's HMAC
         # (decay audit) so it can only be spent at a matching-kind site, never confused across the two.
@@ -886,8 +892,8 @@ def authorize_reporting_reason(kernel, ctx: ExecutionContext, **kw
     """authorize() plus the kernel's OWN refusal reason, for surfaces that must report a cause.
 
     Returns ``(token, None)`` on success and ``(None, reason)`` on refusal, where ``reason`` is the
-    same code the kernel just wrote to its ``token_denied`` audit record (``policy:<gate>`` carries
-    the deciding gate). Surfaces used to invent a cause instead — the InterruptHandler hard-coded
+    same code the kernel just wrote to its ``token_denied`` audit record (``policy:<gate>`` or
+    ``policy_escalate:<gate>`` carries the deciding gate). Surfaces used to invent a cause instead — the InterruptHandler hard-coded
     "(kill/rate/risk)", which was measurably FALSE for a policy refusal, and the schedulers emitted
     one constant string for every cause.
 
