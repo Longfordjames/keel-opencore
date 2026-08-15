@@ -336,8 +336,8 @@ def test_llamaindex_gate_tool_resource_of_denies_bare_name_on_denylist():
     assert calls == ["logs"]
 
 
-def test_llamaindex_gate_tool_without_resource_of_still_allows_bare_name():
-    """Control: omit resource_of → bare-name denylist entry still invisible → allow (unchanged default)."""
+def test_llamaindex_gate_tool_without_resource_of_still_denies_bare_name():
+    """Omit resource_of: space-free denylisted tokens are still collected and denied."""
     from keel.kernel.policy import ConstraintGate, GateChain, KillSwitchGate, RiskGate, TokenGate
 
     kernel = Kernel(policy=GateChain([
@@ -355,5 +355,7 @@ def test_llamaindex_gate_tool_without_resource_of_still_allows_bare_name():
 
     gated = gate_tool(kernel, BareNameFnTool())
 
-    assert gated.call("users") == "dropped:users"
-    assert calls == ["users"]
+    assert gated.call("logs") == "dropped:logs"
+    with pytest.raises(KeelDenied):
+        gated.call("users")
+    assert calls == ["logs"]

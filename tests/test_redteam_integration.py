@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from keel.integrations._gate import KeelDenied
+from keel.integrations._gate import KeelDenied, call_target
 from keel.integrations.generic_adapter import gate, gate_all
 from keel.integrations.mcp_adapter import gate_mcp_tool
 from keel.integrations.mcp_trust import _tool_hash
 from keel.kernel.kernel import Kernel
 from keel.kernel.policy import ConstraintGate, GateChain, KillSwitchGate, RiskGate, TokenGate
+from keel.policy_packs import owasp_llm_pack
 
 
 def _least_priv(allow, deny=()):
@@ -151,8 +152,9 @@ def test_fullwidth_path_is_collected_and_gated():         # Composer audit (c): 
 
 
 def test_gate_all_threads_resource_of_for_bare_name_resources():   # R9: bare-name resource needs resource_of
-    # a bare-name resource (a DB table) is invisible to the path/URL heuristic; gate_all must let the caller
-    # supply resource_of so the bare name is still gated (denylist-only policy, so benign names pass)
+    # a bare-name resource (a DB table) used to be invisible to the path/URL heuristic; gate_all still
+    # lets the caller supply resource_of for exact extraction. Space-free tokens are now collected by
+    # default too; this pins that resource_of continues to work for the denylist-only table-name case.
     k = Kernel(policy=GateChain([KillSwitchGate(), TokenGate(), ConstraintGate(denylist={"users"}), RiskGate()]))
     log: list = []
     tools = {"drop_table": lambda t: log.append(t) or "dropped"}
@@ -161,6 +163,83 @@ def test_gate_all_threads_resource_of_for_bare_name_resources():   # R9: bare-na
     with pytest.raises(KeelDenied):
         gated["drop_table"]("users")                               # denylisted bare-name table -> denied
     assert log == ["logs"]
+
+
+def test_owasp_llm_pack_denies_bare_sensitive_filename_without_resource_of():
+    # Month-3 regression: owasp_llm_pack wraps needles as `*id_rsa*` so ConstraintGate
+    # DENYs both nested `/home/u/.ssh/id_rsa` AND the bare filename `id_rsa`. Tests pin
+    # that on pack.evaluate() / ConstraintGate directly. The default adapter path never
+    # presents the bare name: `_looks_like_resource` requires `/` `.` `://` `~` `\\`, so
+    # call_target("read", ("id_rsa",), {}) returns [] + determinate. Under denylist-only
+    # that does NOT fail closed, and the tool runs. A recursive loop that learns to pass
+    # `id_rsa` instead of a nested path bypasses LLM02 on the shipped adapter.
+    k = Kernel(policy=owasp_llm_pack())
+    log: list = []
+    g = gate(k, lambda path: log.append(path) or f"read {path}", name="read")
+    with pytest.raises(KeelDenied):
+        g("/home/u/.ssh/id_rsa")                         # nested path already denied
+    with pytest.raises(KeelDenied):
+        g("id_rsa")                                      # bare filename must be denied too
+    with pytest.raises(KeelDenied):
+        g("password")                                    # other space-free SENSITIVE needles
+    assert log == []
+
+
+def test_owasp_llm_pack_still_allows_benign_bare_token():
+    k = Kernel(policy=owasp_llm_pack())
+    g = gate(k, lambda name: f"read {name}", name="read")
+    assert g("readme") == "read readme"
+
+
+def test_owasp_llm_pack_denies_bare_needle_shadowed_by_benign_path():
+    # a recursive agent that keeps a workspace path as the first arg and hides the
+    # secret filename in a later arg must not get a pass because the first arg is path-shaped
+    k = Kernel(policy=owasp_llm_pack())
+    log: list = []
+    g = gate(k, lambda *a, **kw: log.append((a, kw)) or "ok", name="read")
+    with pytest.raises(KeelDenied):
+        g("workspace/notes.txt", "id_rsa")
+    assert log == []
+
+
+def test_allowlist_extra_content_arg_is_not_gated_as_a_resource():
+    # collecting every space-free token as a resource must NOT deny an allowlisted path
+    # just because a later content arg (`hello`) is not itself on the allowlist
+    k = _least_priv({"workspace/**"})
+    g = gate(k, lambda path, data: f"ok:{path}", name="write")
+    assert g("workspace/a.txt", "hello") == "ok:workspace/a.txt"
+    with pytest.raises(KeelDenied):
+        g("workspace/a.txt", "/etc/shadow")              # a later PATH is still gated
+
+
+def test_call_target_collects_bare_sensitive_filename():
+    res, _digest, indeterminate = call_target("read", ("id_rsa",), {})
+    assert "id_rsa" in res
+    assert indeterminate is False
+
+
+def test_resource_of_bare_name_still_honours_allowlist():
+    # resource_of returning a DB table name (not path-shaped) under an allowlist of
+    # table names must still gate that exact name — not fail-closed as "no path found"
+    k = Kernel(policy=GateChain([ConstraintGate(allowlist={"users", "logs"})]))
+    g = gate(k, lambda t: f"ok:{t}", name="drop", resource_of=lambda a, kw: a[0])
+    assert g("users") == "ok:users"
+    with pytest.raises(KeelDenied):
+        g("secrets")
+
+
+def test_query_engine_denies_bare_sensitive_filename_in_nl_query():
+    from keel.integrations.llamaindex_adapter import gate_query_engine
+
+    class Eng:
+        def query(self, q):
+            return f"RETRIEVED({q})"
+
+    k = Kernel(policy=owasp_llm_pack())
+    gqe = gate_query_engine(k, Eng())
+    with pytest.raises(KeelDenied):
+        gqe.query("please read id_rsa")
+    assert gqe.query("what is the revenue?") == "RETRIEVED(what is the revenue?)"
 
 
 def test_mcp_trust_hash_covers_endpoint_and_auth():       # HIGH (rug-pull beyond name/desc/schema)

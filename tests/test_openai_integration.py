@@ -176,8 +176,8 @@ def test_openai_gate_function_tool_resource_of_denies_bare_name_on_denylist():
     assert tool.calls == 1  # denylisted bare name never reached the tool body
 
 
-def test_openai_gate_function_tool_without_resource_of_still_allows_bare_name():
-    """Control: default resource_of=None keeps pre-fix bare-name allow under denylist-only."""
+def test_openai_gate_function_tool_without_resource_of_still_denies_bare_name():
+    """Default resource_of=None still denies a space-free denylisted token."""
     from keel.kernel.policy import ConstraintGate, GateChain, KillSwitchGate, RiskGate, TokenGate
 
     kernel = Kernel(policy=GateChain([
@@ -186,7 +186,9 @@ def test_openai_gate_function_tool_without_resource_of_still_allows_bare_name():
     tool = BareNameDuckTool()
     gated = gate_function_tool(kernel, tool)  # no resource_of — old call shape
 
-    assert gated("users") == "dropped:users"
+    assert gated("logs") == "dropped:logs"
+    with pytest.raises(KeelDenied):
+        gated("users")
     assert tool.calls == 1
 
 

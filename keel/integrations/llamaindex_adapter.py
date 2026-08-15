@@ -70,8 +70,8 @@ def gate_tool(kernel: "Kernel", tool: Any, *, episode_id: str = "llamaindex", ta
     name) for discovery-time injection at wrap time: a poisoned description taints the episode even
     if the tool is never called (the shared non-MCP injection seam).
 
-    Pass `resource_of` (a callable ``(args, kwargs) -> str | list[str]``) to name bare-name
-    resources the path/URL heuristic cannot see (same seam as ``generic_adapter.gate``).
+    Pass `resource_of` (a callable ``(args, kwargs) -> str | list[str]``) for exact extraction when
+    the resource is nested in a way the default walk cannot see (same seam as ``generic_adapter.gate``).
     """
     scan_tool_for_injection(kernel, tool, taint, episode_id)
     return _GatedLlamaTool(kernel, tool, _tool_callable(tool), episode_id, taint=taint, resource_of=resource_of)

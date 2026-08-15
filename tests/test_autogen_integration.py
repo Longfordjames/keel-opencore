@@ -80,7 +80,7 @@ def test_autogen_resource_of_gates_bare_name_denylist():
     assert len(seen) == before
 
 
-def test_autogen_without_resource_of_allows_bare_name_default():
+def test_autogen_without_resource_of_denies_bare_name_default():
     from keel.kernel import ConstraintGate, GateChain, KillSwitchGate, RiskGate, TokenGate
 
     k = Kernel(policy=GateChain([
@@ -100,8 +100,10 @@ def test_autogen_without_resource_of_allows_bare_name_default():
     tool.run = body
     gated = gate_autogen_tool(k, tool)
 
-    assert gated("users") == "ok:users"
-    assert seen == ["users"]
+    assert gated("logs") == "ok:logs"
+    with pytest.raises(KeelDenied):
+        gated("users")
+    assert seen == ["logs"]
 
 
 def test_autogen_gate_tool_threads_tracker_confidential_read_then_egress_denied():

@@ -54,10 +54,9 @@ def gate_tool(kernel: "Kernel", tool: Any, *, episode_id: str = "langgraph", tai
     for discovery-time injection at wrap time: a poisoned description taints the episode even if the
     tool is never called (the shared non-MCP injection seam).
 
-    Pass `resource_of` (a `(args, kwargs) -> str | list[str]` callback) when the tool's resource is a
-    bare name the heuristic path/URL extractor in `call_target` won't recognize (e.g. a database table
-    name with no `/`/`.`/`://`) — without it a denylist-only policy silently allows the call because
-    the resource looks like "not a resource" rather than "denied"."""
+    Pass `resource_of` (a `(args, kwargs) -> str | list[str]` callback) for exact extraction when the
+    resource is nested in a way the default walk cannot see. Space-free bare names (table names,
+    ``id_rsa``) are collected by the shared heuristic and gated under a denylist-only policy."""
     name = getattr(tool, "name", getattr(tool, "__name__", "tool"))
     inner = _tool_callable(tool)
     scan_tool_for_injection(kernel, tool, taint, episode_id, name=name)

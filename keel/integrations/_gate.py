@@ -166,12 +166,32 @@ class KeelDenied(RuntimeError):
         super().__init__(f"keel denied '{name}': {reason}")
 
 
-def _looks_like_resource(s: str) -> bool:
-    # a path / URL / dotted-host / scheme target — the kind of arg a resource policy should gate. NFKC-fold
-    # FIRST, matching _resource_matches in policy.py, so a fullwidth/compatibility form is collected here
-    # too (else it dodges collection but matches after tool-side normalization — Composer audit (c)).
+def _looks_like_path(s: str) -> bool:
+    # a path / URL / dotted-host / scheme target. NFKC-fold FIRST, matching _resource_matches in
+    # policy.py, so a fullwidth/compatibility form is collected here too (else it dodges collection
+    # but matches after tool-side normalization — Composer audit (c)).
     s = unicodedata.normalize("NFKC", s)
     return ("/" in s) or ("://" in s) or s.startswith("~") or ("\\" in s) or ("." in s and " " not in s)
+
+
+def _bare_token(s: str) -> str | None:
+    """Space-free token (filename, table name, secret needle) after NFKC + strip, or None.
+
+    These are invisible to :func:`_looks_like_path` (no ``/`` ``.`` ``://`` ``~`` ``\\``) but are
+    exactly the resources ``owasp_llm_pack`` denylists as ``*id_rsa*`` / ``*password*`` / … — a
+    recursive agent that learns to pass the bare name instead of a nested path must still be gated.
+    """
+    s = unicodedata.normalize("NFKC", s).strip()
+    if not s or any(c.isspace() for c in s):
+        return None
+    return s
+
+
+def _looks_like_resource(s: str) -> bool:
+    # collected as a resource: a path/URL/host OR a space-free bare token. authorize_call decides
+    # WHICH of those to gate (path-shaped always; bare tokens under denylist-only / sole-name
+    # allowlist) so a content arg like ``hello`` next to ``workspace/a.txt`` is not allowlist-denied.
+    return _looks_like_path(s) or _bare_token(s) is not None
 
 
 _MAX_DEPTH = 6
@@ -221,8 +241,12 @@ def _collect_resources(obj: Any, out: list[str], depth: int = 0, trunc: list[boo
     if isinstance(obj, pathlib.PurePath):
         obj = str(obj)
     if isinstance(obj, str):
-        if _looks_like_resource(obj):
+        if _looks_like_path(obj):
             out.append(obj)
+        else:
+            tok = _bare_token(obj)
+            if tok is not None:
+                out.append(tok)
     elif isinstance(obj, (dict, types.MappingProxyType)):
         for k, v in obj.items():
             _collect_resources(k, out, depth + 1, trunc)
@@ -353,21 +377,35 @@ def authorize_call(
         kernel.record(episode_id, ACTOR_INTEGRATION, "call_blocked", {"name": name, "reason": "non-finite risk"})
         return None
     res = resources or []
+    has_constraint, has_allowlist = _policy_resource_guard(kernel)
+    path_res = [t for t in res if _looks_like_path(t)]
+    bare_res = [t for t in res if not _looks_like_path(t)]
     # FAIL-CLOSED: an un-determinable resource cannot be proven in-scope. If extraction was indeterminate
     # under ANY resource constraint, or yielded nothing under an allowlist (deny-by-default), refuse —
     # unless the caller explicitly declared the tool touches no resource.
     if not resource_free:
-        has_constraint, has_allowlist = _policy_resource_guard(kernel)
         if (indeterminate and has_constraint) or (not res and has_allowlist):
             kernel.record(episode_id, ACTOR_INTEGRATION, "call_blocked",
                           {"name": name, "scope": sc,
                            "reason": "indeterminate resource under a resource policy" if indeterminate
                                      else "no resource determined for an allowlist-restricted call"})
             return None
-    # Gate EVERY resource in the args through the full policy: a denylisted, not-allowlisted, or traversing
-    # target in ANY argument (positional, keyword, nested in a list/dict, or passed as bytes) is refused —
+    # Gate EVERY path-shaped resource through the full policy. Bare tokens (id_rsa, password, a DB
+    # table name) are invisible to the path/URL heuristic; they are gated under a denylist-only
+    # ConstraintGate (owasp_llm_pack LLM02) and, when they are the ONLY resources, under an allowlist
+    # (resource_of table names). They are NOT gated as extra content args next to a path under an
+    # allowlist — ``g("workspace/a.txt", "hello")`` must still run. resource_free tools (NL queries)
+    # skip the allowlist-empty rule and skip bare-vs-allowlist gating so "what is the revenue?" runs,
+    # while a denylist-only pack still refuses "please read id_rsa".
+    to_gate = list(path_res)
+    if has_constraint and not has_allowlist:
+        to_gate.extend(bare_res)
+    elif has_allowlist and not path_res and not resource_free:
+        to_gate.extend(bare_res)
+    # Gate EVERY selected resource: a denylisted, not-allowlisted, or traversing target in ANY
+    # argument (positional, keyword, nested in a list/dict, or passed as bytes) is refused —
     # not just the first resource-looking one (the heuristic-bypass class the re-red-team found).
-    for target in res:
+    for target in to_gate:
         decision = kernel.check(GateRequest(
             episode_id=episode_id, agent_id=agent_id, resource=target, action=name, risk=risk,
             has_token=True, requires_token=True, scope=sc))

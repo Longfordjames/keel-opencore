@@ -146,8 +146,8 @@ def test_temporal_gate_activity_resource_of_denies_bare_name_on_denylist():
     assert activity.calls == 1  # denylisted bare name never reached the activity body
 
 
-def test_temporal_gate_activity_without_resource_of_still_allows_bare_name():
-    """Control: default resource_of=None keeps pre-fix bare-name allow under denylist-only."""
+def test_temporal_gate_activity_without_resource_of_still_denies_bare_name():
+    """Default resource_of=None still denies a space-free denylisted token."""
     from keel.kernel.policy import ConstraintGate, GateChain, KillSwitchGate, RiskGate, TokenGate
 
     kernel = Kernel(policy=GateChain([
@@ -156,7 +156,9 @@ def test_temporal_gate_activity_without_resource_of_still_allows_bare_name():
     activity = FakeActivity("drop_table", "drops a database table by name")
     gated = gate_activity(kernel, activity)  # no resource_of — old call shape
 
-    assert gated("users") == "charged:users"
+    assert gated("logs") == "charged:logs"
+    with pytest.raises(KeelDenied):
+        gated("users")
     assert activity.calls == 1
 
 

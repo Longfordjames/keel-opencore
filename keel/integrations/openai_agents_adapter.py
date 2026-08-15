@@ -55,8 +55,9 @@ def gate_function_tool(kernel: "Kernel", tool: Any, *, episode_id: str = "openai
     for discovery-time injection at wrap time: a poisoned description taints the episode even if the
     tool is never called (the shared non-MCP injection seam).
 
-    Pass `resource_of` (a `(args, kwargs) -> str | list[str]` callback) when the tool's resource is a
-    bare name (e.g. a database table with no `/` `.` `://`) that the heuristic extractor can't see.
+    Pass `resource_of` (a `(args, kwargs) -> str | list[str]` callback) for exact extraction when the
+    resource is nested in a way the default walk cannot see. Space-free bare names are collected by
+    the shared heuristic and gated under a denylist-only policy.
     """
     name = _name_of(tool) or "function_tool"
     inner = _tool_callable(tool)

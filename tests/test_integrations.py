@@ -347,8 +347,8 @@ def test_langgraph_gate_tool_resource_of_denies_bare_name():
     assert tool.calls == 1  # denylisted bare name never reached the tool body
 
 
-def test_langgraph_gate_tool_without_resource_of_allows_bare_name():
-    """control: omitting resource_of keeps denylist-only bare-name default (heuristic miss → allow)."""
+def test_langgraph_gate_tool_without_resource_of_denies_bare_name():
+    """omitting resource_of still denies a space-free denylisted token (heuristic collects it)."""
     from keel.kernel.policy import ConstraintGate, GateChain, KillSwitchGate, RiskGate, TokenGate
 
     kernel = Kernel(policy=GateChain([
@@ -357,5 +357,7 @@ def test_langgraph_gate_tool_without_resource_of_allows_bare_name():
     tool = FakeTool("drop_table")
     gated = lc_gate_tool(kernel, tool)  # resource_of defaults to None
 
-    assert gated("users") == "ran drop_table(('users',),{})"
+    assert gated("logs") == "ran drop_table(('logs',),{})"
+    with pytest.raises(KeelDenied):
+        gated("users")
     assert tool.calls == 1

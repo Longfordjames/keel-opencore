@@ -88,13 +88,15 @@ def gate(
 
     The resolved name is the explicit *name* arg if given, else ``resolve_name(tool)``.
     The capability scope is the explicit *scope* arg if given, else the resolved name.
-    Each call routes through the kernel gating EVERY resource it touches: by default every resource-shaped
-    argument (a path/URL/host — positional, keyword, nested in a list/dict, or bytes) is gated against the
-    policy. For a tool that acts on a BARE-NAME resource the heuristic cannot recognise (a DB table, a
-    bucket name with no ``/`` ``.`` ``://``), provide ``resource_of(args, kwargs) -> str | list[str]`` for
-    exact resource-level enforcement. On allow the underlying callable runs and the attempt is audited as
-    ``call_allowed``; on deny (kill switch, rate limit, risk, or a denylisted/out-of-scope RESOURCE in any
-    argument) the wrapper raises ``KeelDenied`` and the underlying callable is never reached.
+    Each call routes through the kernel gating EVERY resource it touches: by default every
+    path/URL/host AND every space-free bare token (a filename like ``id_rsa``, a table name)
+    is collected from arguments (positional, keyword, nested in a list/dict, or bytes). Path-shaped
+    resources are always gated; bare tokens are gated under a denylist-only ConstraintGate and when
+    they are the only resources under an allowlist. Provide ``resource_of(args, kwargs) -> str | list[str]``
+    for exact extraction when the resource is nested in a way the walk cannot see. On allow the
+    underlying callable runs and the attempt is audited as ``call_allowed``; on deny (kill switch,
+    rate limit, risk, or a denylisted/out-of-scope RESOURCE in any argument) the wrapper raises
+    ``KeelDenied`` and the underlying callable is never reached.
     """
     resolved_name = name if name is not None else resolve_name(tool)
     resolved_scope = scope if scope is not None else resolved_name
@@ -140,9 +142,8 @@ def gate_all(
     """Gate every tool in *tools* (a list or a name->tool dict) via :func:`gate`.
 
     Returns the same container shape; a dict preserves its keys. ``resource_of`` threads EXACT resource
-    extraction through to each tool (needed for bare-name resources the path/URL heuristic misses, see
-    :func:`gate`): pass a single callable applied to every tool, or a dict mapping the tool's key/name to
-    its own ``resource_of`` callable.
+    extraction through to each tool (see :func:`gate`): pass a single callable applied to every tool, or
+    a dict mapping the tool's key/name to its own ``resource_of`` callable.
     """
     def _ro(key: Any, tool: Any):
         if callable(resource_of):
